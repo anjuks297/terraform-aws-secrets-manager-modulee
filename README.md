@@ -1,47 +1,15 @@
 # Terraform AWS Secrets Manager Module
 
-Reusable Terraform module for securely managing AWS Secrets Manager secrets on a shared AWS platform.
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│  Terraform Module (this repo)                           │
-├─────────────────────────────────────────────────────────┤
-│ ┌───────────────────────────────────────────────────┐   │
-│ │ AWS Secrets Manager Secret                        │   │
-│ │ - KMS-encrypted secret storage                    │   │
-│ │ - JSON key/value pairs                            │   │
-│ │ - Optional replica regions (DR)                   │   │
-│ └───────────────────────────────────────────────────┘   │
-│                         │                                │
-│     ┌───────────────────┼───────────────────┐            │
-│     │                   │                   │            │
-│ ┌──────────┐  ┌─────────────────┐  ┌──────────────┐     │
-│ │ Resource │  │ Rotation Config │  │ Replica     │     │
-│ │ Policy   │  │ (Lambda + IAM)  │  │ Regions     │     │
-│ └──────────┘  └─────────────────┘  └──────────────┘     │
-│                                                          │
-│ ✓ Secure defaults    ✓ Optional rotation               │
-│ ✓ Runtime injection  ✓ Cross-account capable           │
-│ ✓ KMS encryption     ✓ Full Terraform validation       │
-└─────────────────────────────────────────────────────────┘
-
-Applications fetch secrets at runtime
-↓
-No secrets in Git | No secrets in Terraform state
-```
+Reusable Terraform module for securely managing AWS Secrets Manager secrets.
 
 ## Features
 
-- **Secure defaults** - KMS encryption, 7-day recovery window
-- **Runtime secret injection** - No hardcoded secrets in code or state
-- **KMS encryption support** - Customer-managed or AWS-managed keys
-- **Optional rotation support** - External Lambda-based rotation protocol
-- **Replica region support** - Multi-region disaster recovery
-- **Resource policy support** - Cross-account and fine-grained access control
-- **CI-ready structure** - Secrets injected from GitHub Actions, CI/CD
-- **Terraform validation** - Input validation and error messages
+- **Secure defaults** — KMS encryption, 7-day recovery window
+- **Runtime secret injection** — No hardcoded secrets in code or state
+- **Optional rotation support** — External Lambda-based rotation protocol
+- **Replica region support** — Multi-region disaster recovery
+- **Resource policies** — Cross-account and fine-grained access control
+- **Terraform validation** — Input validation and error messages
 
 ## Usage
 
@@ -56,9 +24,7 @@ module "app_secret" {
     password = var.db_password
   }
 
-  replica_regions = [
-    "eu-central-1"
-  ]
+  replica_regions = ["eu-central-1"]
 
   tags = {
     Environment = "prod"
@@ -71,7 +37,7 @@ module "app_secret" {
 
 **Secrets should NEVER be committed to Git.**
 
-### Environment Variables
+Inject via environment variables:
 
 ```bash
 export TF_VAR_secret_values='{
@@ -81,7 +47,7 @@ export TF_VAR_secret_values='{
 terraform apply
 ```
 
-### GitHub Actions Secrets
+Or from GitHub Actions secrets:
 
 ```yaml
 - name: Deploy secrets
@@ -90,86 +56,26 @@ terraform apply
   run: terraform apply
 ```
 
-### CI/CD Injection Best Practices
-
-Recommended approaches:
-- **GitHub Actions Secrets** - Built-in secret masking
-- **GitLab CI Variables** - Protected and masked
-- **HashiCorp Vault** - Dynamic secret generation
-- **AWS SSM Parameter Store** - Centralized secret management
-- **AWS Secrets Manager** - Rotate before Terraform applies
-
 ## Security Considerations
 
-### Terraform State Risk
+Although secrets are stored in AWS Secrets Manager, Terraform state may temporarily contain secret values during plan/apply.
 
-Although secrets are stored in **AWS Secrets Manager**, Terraform state may still contain secret **values** during plan/apply.
-
-**Critical mitigations:**
-- ✅ **Encrypted remote state backend** (S3 + KMS)
-- ✅ **Restricted IAM access** to state backend
-- ✅ **State locking** (DynamoDB for S3 backend)
-- ✅ **Dedicated Terraform execution roles** (no shared credentials)
-- ✅ **SSE-KMS encrypted S3 backend** (never `sse-s3`)
-- ✅ **Enable S3 versioning & MFA Delete** for recovery
-- ✅ **Audit CloudTrail logs** for state access
-
-### Never Commit
-
-- Git repositories
-- `.tfvars` files (use environment variables instead)
-- CI/CD logs (secret masking in GitHub Actions)
-- Local `.terraform/` directories
-
-### Production Checklist
-
-```hcl
-# ✓ Use encrypted backend
-terraform {
-  backend "s3" {
-    bucket             = "my-terraform-state"
-    key                = "secrets-manager/terraform.tfstate"
-    region             = "eu-west-1"
-    encrypt            = true
-    dynamodb_table     = "terraform-locks"
-    skip_credentials_validation = false
-  }
-}
-
-# ✓ Inject secrets at runtime, never in tfvars
-# ✗ WRONG: secret_values = { password = "hardcoded" }
-# ✓ RIGHT: secret_values = var.secret_values (from env)
-```
-
-## Outputs
-
-| Output | Description |
-|--------|-------------|
-| `secret_arn` | ARN of the secret (for IAM policies, Lambda access) |
-| `secret_name` | Name of the secret (for application lookups) |
-| `secret_version_id` | Current version ID (for debugging) |
+Recommended mitigations:
+- Encrypted remote state backend (S3 + KMS)
+- Restricted IAM access to state backend
+- State locking (DynamoDB)
+- Do not commit `.tfvars` files — use environment variables instead
 
 ## Rotation Support
 
-The module supports **optional** AWS Secrets Manager rotation.
+Optional Lambda-based rotation is supported. The standard AWS Secrets Manager rotation flow:
 
-### Typical Production Setup
+1. **CREATE** — Generate new credential
+2. **SET** — Update target system
+3. **TEST** — Validate credential works
+4. **FINISH** — Promote to active
 
-- External **Lambda rotation function** (see `examples/rotation_lambda/`)
-- **IAM permissions** (least-privilege Secrets Manager access)
-- **Rotation schedules** (e.g., every 30 days)
-- **Application credential refresh** workflow
-
-### Rotation Protocol (4 Steps)
-
-1. **CREATE** — Generate new credential (e.g., password)
-2. **SET** — Update target system (e.g., database user)
-3. **TEST** — Validate new credential works
-4. **FINISH** — Promote new credential to active
-
-See `examples/rotation_lambda/lambda_handler.py` for PostgreSQL implementation.
-
-### Usage
+See `examples/rotation_lambda/` for implementation.
 
 ```hcl
 module "db_secret" {
@@ -178,51 +84,11 @@ module "db_secret" {
   name        = "shared/platform/postgres/credentials"
   secret_values = var.secret_values
 
-  # Enable rotation
-  enable_rotation      = true
-  rotation_lambda_arn  = aws_lambda_function.rotation.arn
-  rotation_days        = 30  # Rotate every 30 days
-
-  depends_on = [aws_lambda_function.rotation]
+  enable_rotation     = true
+  rotation_lambda_arn = aws_lambda_function.rotation.arn
+  rotation_days       = 30
 }
 ```
-
-## Design Decisions
-
-### Why `ignore_changes = [secret_string]`?
-
-Once a secret is created, Terraform should **not** manage its value. This prevents:
-- Accidental overwrites of secrets updated by rotation Lambdas
-- State drift when applications fetch new values from Secrets Manager
-- Version conflicts in multi-step rotation workflows
-
-The secret **value** is managed by:
-- ✓ Initial creation (this module)
-- ✓ Automatic rotation (Lambda function)
-- ✗ Terraform updates (prevented intentionally)
-
-### Why Optional Rotation?
-
-Rotation is **not opinionated by default** because:
-- Different teams have different rotation policies (30, 60, 90 days)
-- Some secrets don't rotate (API keys, static credentials)
-- Lambda dependencies add complexity best managed separately
-- Teams should implement their own rotation strategy
-
-### Why `map(string)` for Secret Values?
-
-Generic `map(string)` interface provides flexibility:
-- Store JSON with `jsonencode(var.secret_values)`
-- Applications parse JSON at runtime
-- Supports any secret format (username/password, API keys, certificates)
-- Team-agnostic design
-
-### Why Replica Regions?
-
-Multi-region replication enables:
-- Disaster recovery across regions
-- Low-latency access to secrets (read from nearest region)
-- Compliance requirements (data residency)
 
 ## Inputs
 
@@ -240,70 +106,53 @@ Multi-region replication enables:
 | `resource_policy` | string | `null` | No | JSON resource policy for cross-account access |
 | `tags` | map(string) | `{}` | No | Tags for all resources |
 
+## Outputs
+
+| Output | Description |
+|--------|-------------|
+| `secret_arn` | ARN of the secret |
+| `secret_name` | Name of the secret |
+| `secret_version_id` | Current version ID |
+
+## Design Decisions
+
+- **Rotation is optional** to avoid opinionated defaults — teams implement their own strategy
+- **`ignore_changes = [secret_string]`** prevents overwriting rotated secrets
+- **`map(string)` for secrets** keeps the module flexible for different formats
+- **Replica regions** support disaster recovery scenarios
+
 ## Testing
 
-### Validate Configuration
-
 ```bash
-# Check Terraform syntax
+# Validate configuration
 terraform validate
-
-# Format check
 terraform fmt -check
 
-# Static analysis (optional)
-tflint
-checkov -f main.tf
-```
-
-### Example Deployment
-
-```bash
-# 1. Set up secret values
+# Deploy example
 export TF_VAR_secret_values='{
   "username": "admin",
   "password": "secure-password"
 }'
+terraform plan
+terraform apply
 
-# 2. Plan and apply
-terraform plan -out=plan.tfplan
-terraform apply plan.tfplan
-
-# 3. Verify secret exists
-aws secretsmanager describe-secret \
-  --secret-id shared/platform/app/db
-
-# 4. Retrieve secret value
-aws secretsmanager get-secret-value \
-  --secret-id shared/platform/app/db
+# Verify secret
+aws secretsmanager describe-secret --secret-id shared/platform/app/db
+aws secretsmanager get-secret-value --secret-id shared/platform/app/db
 ```
 
-## Limitations & Future Work
+## Limitations
 
-### Known Limitations
-
-- **No automatic password generation** — Secrets must be provided by caller
-- **Rotation requires external Lambda** — Not bundled in module to keep it simple
-- **Cross-account access requires manual policy** — No built-in cross-account templates
-- **No certificate rotation** — Only supports key/value pairs (e.g., passwords, API keys)
-
-### TODO
-
-- [ ] Add automatic password generation submodule
-- [ ] Add Terratest integration tests
-- [ ] Add cross-account access templates
-- [ ] Add tfsec/checkov enforcement rules
-- [ ] Add certificate rotation support
-- [ ] Add CloudWatch alarms for rotation failures
-- [ ] Add SNS notifications on rotation events
+- No automatic password generation — secrets must be provided by caller
+- Rotation requires external Lambda — not bundled to keep the module simple
+- Cross-account access requires manual policy configuration
 
 ## Contributing
 
-1. **Test locally** — `terraform validate && terraform plan`
-2. **Use `terraform fmt`** for formatting
-3. **Add tests** to `examples/` for new features
-4. **Update README** for user-facing changes
-5. **Run `terraform validate`** before committing
+1. Test locally: `terraform validate && terraform plan`
+2. Format: `terraform fmt`
+3. Add tests to `examples/` for new features
+4. Update README for user-facing changes
 
 ## License
 
