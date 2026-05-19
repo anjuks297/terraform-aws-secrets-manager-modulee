@@ -3,7 +3,7 @@ locals {
     var.tags,
     {
       ManagedBy = "Terraform"
-      Module    = "terraform-aws-secrets-manager-module"
+      Module    = "terraform-aws-secrets-manager"
     }
   )
 }
